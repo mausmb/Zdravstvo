@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Web.Script.Serialization;
@@ -562,7 +563,8 @@ namespace RosZis
             Type tMakeSig = asm.GetType("iTextSharp.text.pdf.security.MakeSignature", true);
             Type tCryptoStd = asm.GetType("iTextSharp.text.pdf.security.CryptoStandard", true);
             Type tExtSigIface = asm.GetType("iTextSharp.text.pdf.security.IExternalSignature", true);
-            Type tX509Sig = asm.GetType("iTextSharp.text.pdf.security.X509Certificate2Signature", true);
+            Type tX509Sig = asm.GetType("NIJZ.eHealth.IK.DigSig.IKX509Certificate2Signature", false)
+                ?? asm.GetType("iTextSharp.text.pdf.security.X509Certificate2Signature", true);
             Type tDotNetUtil = asm.GetType("Org.BouncyCastle.Security.DotNetUtilities", true);
             Type tBcCert = asm.GetType("Org.BouncyCastle.X509.X509Certificate", true);
 
@@ -647,14 +649,33 @@ namespace RosZis
                     IList chainList = (IList)Activator.CreateInstance(tListBc);
                     chainList.Add(bcCert);
 
-                    // Zunanji podpisovalnik SHA-256
-                    ConstructorInfo ctorExtSig = tX509Sig.GetConstructor(
-                        instFlags,
-                        null,
-                        new Type[] { typeof(X509Certificate2), typeof(string) },
-                        null
-                    );
-                    object extSig = ctorExtSig.Invoke(new object[] { cert, "SHA-256" });
+                    // Zunanji podpisovalnik SHA-256 (BouncyCastle PrivateKeySignature podpira tako CNG kot CSP PROV_RSA_FULL/AES .p12;
+                    // če je ključ neizvozljiv na fizični PK kartici, pade nazaj na IKX509Certificate2Signature).
+                    object extSig = null;
+                    try
+                    {
+                        using (RSA rsa = RSACertificateExtensions.GetRSAPrivateKey(cert))
+                        {
+                            RSAParameters rsaParams = rsa.ExportParameters(true);
+                            MethodInfo miGetPair = tDotNetUtil.GetMethod("GetRsaKeyPair", staticFlags, null, new Type[] { typeof(RSAParameters) }, null);
+                            object keyPair = miGetPair.Invoke(null, new object[] { rsaParams });
+                            object bcPrivKey = keyPair.GetType().GetProperty("Private", instFlags).GetValue(keyPair, null);
+                            Type tPrivSig = asm.GetType("iTextSharp.text.pdf.security.PrivateKeySignature", true);
+                            Type tCipherParams = asm.GetType("Org.BouncyCastle.Crypto.ICipherParameters", true);
+                            ConstructorInfo ctorPrivSig = tPrivSig.GetConstructor(instFlags, null, new Type[] { tCipherParams, typeof(string) }, null);
+                            extSig = ctorPrivSig.Invoke(new object[] { bcPrivKey, "SHA-256" });
+                        }
+                    }
+                    catch
+                    {
+                        ConstructorInfo ctorExtSig = tX509Sig.GetConstructor(
+                            instFlags,
+                            null,
+                            new Type[] { typeof(X509Certificate2), typeof(string) },
+                            null
+                        );
+                        extSig = ctorExtSig.Invoke(new object[] { cert, "SHA-256" });
+                    }
 
                     object cadesVal = Enum.Parse(tCryptoStd, "CADES");
 

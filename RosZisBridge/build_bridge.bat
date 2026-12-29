@@ -16,12 +16,17 @@ set "IHIS_SRC=C:\GeminiCli\Zdravstvo\Delphi\delphap3\ihis2\Win32\Debug"
 set "IKLIB_SRC=C:\GeminiCli\Zdravstvo\IKLIB\IKLib_original"
 set "WL_SRC=C:\GeminiCli\Delphi\WorldLine\Win32\Release"
 
-if exist "%IHIS_SRC%\IHIS2.dll" (
+if exist "%IHIS_SRC%\IHIS2_32.dll" (
+    copy /Y "%IHIS_SRC%\IHIS2_32.dll" "%~dp0bin\IHIS2.dll" >nul
+    copy /Y "%IHIS_SRC%\HCardInterface_32.dll" "%~dp0bin\HCardInterface.dll" >nul
+    copy /Y "%IHIS_SRC%\IHIS2config.xml" "%~dp0bin\" >nul
+    if exist "%IHIS_SRC%\SampleGUI_32.exe" copy /Y "%IHIS_SRC%\SampleGUI_32.exe" "%~dp0bin\SampleGUI.exe" >nul
+    if exist "%IHIS_SRC%\SampleGUIConfig.xml" copy /Y "%IHIS_SRC%\SampleGUIConfig.xml" "%~dp0bin\" >nul
+    echo [1/4] 32-bitni IHIS2_32.dll + HCardInterface_32.dll kopirana v bin\IHIS2.dll
+) else if exist "%IHIS_SRC%\IHIS2.dll" (
     copy /Y "%IHIS_SRC%\IHIS2.dll" "%~dp0bin\" >nul
     copy /Y "%IHIS_SRC%\HCardInterface.dll" "%~dp0bin\" >nul
     copy /Y "%IHIS_SRC%\IHIS2config.xml" "%~dp0bin\" >nul
-    if exist "%IHIS_SRC%\SampleGUI.exe" copy /Y "%IHIS_SRC%\SampleGUI.exe" "%~dp0bin\" >nul
-    if exist "%IHIS_SRC%\SampleGUIConfig.xml" copy /Y "%IHIS_SRC%\SampleGUIConfig.xml" "%~dp0bin\" >nul
     echo [1/4] IHIS2.dll + HCardInterface.dll kopirana v bin\
 ) else (
     echo [OPOZORILO] IHIS2.dll ni najden na %IHIS_SRC%
@@ -50,7 +55,7 @@ if not exist "%~dp0bin\RosZisBridge.ini" (
 :: 2. Generiraj razvojni self-signed .p12 certifikat v bin\ (izkljucen iz Gita!), ce se ne obstaja
 if not exist "%~dp0bin\dev-test-cert.p12" (
     echo [2/4] Generiranje lokalnega razvojnega PAdES test certifikata v bin\dev-test-cert.p12 ...
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "$cert = New-SelfSignedCertificate -Subject 'CN=ROS Web ZIS Dev Test Podpisnik, O=ROS d.o.o., C=SI' -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -KeySpec Signature -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(3); $pwd = ConvertTo-SecureString -String 'RosDevTest2026!' -Force -AsPlainText; Export-PfxCertificate -Cert $cert -FilePath '%~dp0bin\dev-test-cert.p12' -Password $pwd | Out-Null; Remove-Item -Path ('Cert:\CurrentUser\My\' + $cert.Thumbprint) -Force -ErrorAction SilentlyContinue"
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$cert = New-SelfSignedCertificate -Subject 'CN=ROS Web ZIS Dev Test Podpisnik, O=ROS d.o.o., C=SI' -CertStoreLocation 'Cert:\CurrentUser\My' -Provider 'Microsoft Enhanced RSA and AES Cryptographic Provider' -KeyExportPolicy Exportable -KeySpec Signature -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(3); $pwd = ConvertTo-SecureString -String 'RosDevTest2026!' -Force -AsPlainText; Export-PfxCertificate -Cert $cert -FilePath '%~dp0bin\dev-test-cert.p12' -Password $pwd | Out-Null; Remove-Item -Path ('Cert:\CurrentUser\My\' + $cert.Thumbprint) -Force -ErrorAction SilentlyContinue"
 ) else (
     echo [2/4] Lokalni razvojni certifikat bin\dev-test-cert.p12 ze obstaja.
 )

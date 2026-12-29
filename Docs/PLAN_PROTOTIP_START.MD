@@ -1,6 +1,6 @@
 # ŠTARTNI IZVEDBENI NAČRT — Prototip `C:\GeminiCli\Zdravstvo` (`ROS Web ZIS` + `RosZisBridge.exe` + TCP/IP POS)
 
-> **Status:** Potrjena izhodišča za začetek izvedbe v samostojnem delovnem prostoru `C:\GeminiCli\Zdravstvo`  
+> **Status:** ✅ Štartni prototip izdelan in stestiran (`T1`–`T8` PASS, 29. 12. 2026) — aktualno stanje in iztočnice za nadaljevanje so v [STANJE_IN_NADALJEVANJE.MD](file:///C:/GeminiCli/Zdravstvo/Docs/STANJE_IN_NADALJEVANJE.MD)  
 > **Datum:** 29. 12. 2026  
 > **GitHub repozitorij:** `https://github.com/mausmb/Zdravstvo.git` *(preverjeno prazen in avtenticiran prek Windows GCM — pripravljen na začetni `main` push)*  
 > **Povezana dokumentacija v `C:\GeminiCli\Zdravstvo\Docs\`:**
