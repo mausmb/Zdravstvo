@@ -1,0 +1,1066 @@
+<%
+  const selGost = overview?.selectedGost || null;
+  const obr0 = firstObr || null;
+  const initBoot = {
+    activeTab: activeTab || 'db',
+    bridgeUrl: bridgeAuth?.bridgeUrl || 'http://127.0.0.1:17443',
+    bridgeToken: bridgeAuth?.token || '',
+    paytenSimPort: bridgeAuth?.paytenSimPort || 18250,
+    defaultCertPath: bridgeCfg?.defaultCertPath || 'dev-test-cert.p12',
+    defaultCertPass: bridgeCfg?.defaultCertPass || 'RosDevTest2026!',
+    gost: selGost || {
+      GOST_ID: 1,
+      NAZIV: 'VZOREC JANEZ',
+      ZZZSSTEV: '045178605',
+      DAT_ROJSTVA_EU: '14.05.1975',
+      EXTRA: '1000 Ljubljana'
+    },
+    obr: obr0 || {
+      OBRAVNAVA_ID: 1001,
+      DIAGNOZA: 'M54.5 Bolečina v križu',
+      DAT_PREG_EU: '29.12.2026',
+      ANAMNEZA: 'Klinični pregled v ambulanti ZIS. Stanje stabilno, šumniki ČŠŽčšž preverjeni.'
+    }
+  };
+%>
+<script>
+  window.createZisPrototypeState = function (boot) {
+    return {
+      tab: boot.activeTab || 'db',
+      subDbView: 'obravnav',
+      bridgeUrl: boot.bridgeUrl,
+      bridgeToken: boot.bridgeToken,
+      bridgeStatus: null,
+      bridgeBusy: false,
+
+      selectedGost: boot.gost,
+
+      // Zavihek 2: ZZZS IHIS2.dll
+      ihisSimulate: true,
+      ihisCertName: 'Ros ZdravnikSpecialist',
+      ihisTagName: 'ONL',
+      ihisXmlInput:
+        '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<ONL xmlns:onlC="http://zzzs.si/b2b/onl/0001/DataTypes/ONLComplexDataType">\n' +
+        '  <IzhodniPodatki>\n' +
+        '    <VsebinskiPodatki>\n' +
+        '      <Glava><onlC:Identifikator id="99"/></Glava>\n' +
+        '    </VsebinskiPodatki>\n' +
+        '  </IzhodniPodatki>\n' +
+        '</ONL>',
+      ihisSimZzzs: boot.gost?.ZZZSSTEV || '045178605',
+      ihisMatchedGost: null,
+      ihisResult: null,
+
+      // Zavihek 3: NIJZ IKLib.dll & PDF podpis + geslo
+      pdfForm: {
+        gostId: boot.gost?.GOST_ID || 1,
+        pacientNaziv: boot.gost?.NAZIV || 'VZOREC JANEZ',
+        zzzsStev: boot.gost?.ZZZSSTEV || '045178605',
+        datumRojstvaEu: boot.gost?.DAT_ROJSTVA_EU || '14.05.1975',
+        obravnavaId: boot.obr?.OBRAVNAVA_ID || 1001,
+        datumObravnaveEu: boot.obr?.DAT_PREG_EU || '29.12.2026',
+        diagnoza: boot.obr?.DIAGNOZA || 'M54.5 Bolečina v križu',
+        anamnezaInStatus:
+          boot.obr?.ANAMNEZA ||
+          'Pacient prihaja na kontrolni pregled. Klinični status ugoden, šumniki ČŠŽčšž preverjeni.',
+        terapijaInMnenje:
+          'Nadaljevanje fizikalne in balneoterapije po programu. Izvid pripravljen za PAdES digitalni podpis in šifriranje z geslom.',
+        userPassword: boot.gost?.ZZZSSTEV || '045178605',
+        ownerPassword: '',
+        certPath: boot.defaultCertPath || 'dev-test-cert.p12',
+        certPassword: boot.defaultCertPass || 'RosDevTest2026!',
+        reason: 'Zdravniški izvid — ROS Web ZIS',
+        location: 'Slovenija'
+      },
+      rawPdfBase64: '',
+      processedPdfBase64: '',
+      processedFileName: 'Izvid_ZIS_Podpisan.pdf',
+      iklibResult: null,
+
+      // Zavihek 4: POS Terminala TCP/IP
+      posForm: {
+        vendor: 'payten',
+        useSimulator: true,
+        host: '127.0.0.1',
+        port: boot.paytenSimPort || 18250,
+        worldlinePosId: 'POS01',
+        worldlineHost: '192.168.3.240',
+        worldlinePort: 8080,
+        amount: '35.50',
+        reference: '000105',
+        rrn: '',
+        origSeq: ''
+      },
+      posResult: null,
+
+      init() {
+        this.refreshBridgeStatus(true);
+      },
+
+      switchTab(t) {
+        this.tab = t;
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set('tab', t);
+          window.history.replaceState({}, '', url.toString());
+        } catch (_) {}
+      },
+
+      async ensureBridgeToken() {
+        try {
+          const r = await fetch('/api/bridge/token');
+          const d = await r.json();
+          if (d.ok && d.token) {
+            this.bridgeToken = d.token;
+            if (d.bridgeUrl) this.bridgeUrl = d.bridgeUrl;
+          }
+        } catch (_) {}
+        return this.bridgeToken;
+      },
+
+      async callBridge(path, method = 'GET', bodyObj = null, includeToken = true) {
+        this.bridgeBusy = true;
+        try {
+          if (includeToken && !this.bridgeToken) {
+            await this.ensureBridgeToken();
+          }
+          const headers = { 'Content-Type': 'application/json' };
+          if (includeToken && this.bridgeToken) {
+            headers['X-Ros-Bridge-Token'] = this.bridgeToken;
+          }
+          const opts = { method, headers };
+          if (bodyObj && method !== 'GET') {
+            opts.body = JSON.stringify(bodyObj);
+          }
+          const res = await fetch(this.bridgeUrl + path, opts);
+          const data = await res.json().catch(() => ({ ok: false, error: 'Neveljaven JSON odgovor mostu.' }));
+          return { status: res.status, data };
+        } catch (err) {
+          return {
+            status: 0,
+            data: {
+              ok: false,
+              error: 'Lokalni most RosZisBridge.exe na ' + this.bridgeUrl + ' ni dosegljiv (' + err.message + ').'
+            }
+          };
+        } finally {
+          this.bridgeBusy = false;
+        }
+      },
+
+      async refreshBridgeStatus(silent = false) {
+        await this.ensureBridgeToken();
+        const res = await this.callBridge('/api/status', 'GET', null, true);
+        this.bridgeStatus = res.data;
+        if (!silent && window.uiNotify) {
+          if (res.status === 200 && res.data?.ok) {
+            window.uiNotify('Povezava z RosZisBridge.exe (127.0.0.1:17443) deluje.', 'success');
+          } else {
+            window.uiNotify(res.data?.error || 'Napaka pri klicu RosZisBridge.exe', 'error');
+          }
+        }
+      },
+
+      openGostF2(returnEl = null) {
+        if (typeof window.rosOpenF2Lookup !== 'function') return;
+        window.rosOpenF2Lookup({
+          type: 'gost',
+          url: '/lookup/gosti',
+          returnFocusEl: returnEl || document.activeElement,
+          onSelect: (item) => {
+            if (!item || !item.ID) return;
+            this.selectedGost = item;
+            this.ihisSimZzzs = item.ZZZSSTEV || this.ihisSimZzzs;
+            this.pdfForm.gostId = item.ID;
+            this.pdfForm.pacientNaziv = item.NAZIV || '';
+            this.pdfForm.zzzsStev = item.ZZZSSTEV || '';
+            this.pdfForm.datumRojstvaEu = item.DAT_ROJSTVA_EU || '';
+            if (item.ZZZSSTEV) {
+              this.pdfForm.userPassword = item.ZZZSSTEV;
+            }
+            if (this.tab === 'db') {
+              window.location.href = '/?tab=db&gostId=' + encodeURIComponent(item.ID);
+            }
+          }
+        });
+      },
+
+      pickObravnavaForPdf(obrRow) {
+        if (!obrRow) return;
+        this.pdfForm.obravnavaId = obrRow.OBRAVNAVA_ID;
+        if (obrRow.PRIIMEKIME) this.pdfForm.pacientNaziv = obrRow.PRIIMEKIME;
+        if (obrRow.DIAGNOZA) this.pdfForm.diagnoza = obrRow.DIAGNOZA;
+        if (obrRow.DAT_PREG_EU) this.pdfForm.datumObravnaveEu = obrRow.DAT_PREG_EU;
+        const txt = [obrRow.ANAMNEZA, obrRow.ZAZNAMEK].filter(Boolean).join('\n');
+        if (txt) this.pdfForm.anamnezaInStatus = txt;
+        this.switchTab('iklib');
+        if (window.uiNotify) {
+          window.uiNotify('Obravnava #' + obrRow.OBRAVNAVA_ID + ' prenesena v generator PDF izvida.', 'info');
+        }
+      },
+
+      // --- ZAVIHEK 2: IHIS2 AKCIJE ---
+      async testUnauthorized401() {
+        const res = await this.callBridge('/api/ihis/status', 'GET', null, false);
+        this.ihisResult = { httpStatus: res.status, test: 'Klic brez X-Ros-Bridge-Token (pričakovano 401)', ...res.data };
+      },
+
+      async runIhisVerify() {
+        const res = await this.callBridge('/api/ihis/verify-system', 'POST', { verifyType: 1 }, true);
+        this.ihisResult = { httpStatus: res.status, action: 'VerifySystem', ...res.data };
+      },
+
+      async runIhisCertificates() {
+        const res = await this.callBridge('/api/ihis/certificates', 'GET', null, true);
+        this.ihisResult = { httpStatus: res.status, action: 'ListCertificates', ...res.data };
+      },
+
+      async runIhisSignXml() {
+        const res = await this.callBridge(
+          '/api/ihis/sign-xml',
+          'POST',
+          {
+            xml: this.ihisXmlInput,
+            tagName: this.ihisTagName,
+            certificateName: this.ihisCertName,
+            simulate: this.ihisSimulate
+          },
+          true
+        );
+        this.ihisResult = { httpStatus: res.status, action: 'SignXMLElement', ...res.data };
+      },
+
+      async runIhisReadKzz() {
+        this.ihisMatchedGost = null;
+        const res = await this.callBridge(
+          '/api/ihis/read-kzz',
+          'POST',
+          {
+            simulate: this.ihisSimulate,
+            zzzsStev: this.ihisSimZzzs,
+            ime: this.selectedGost?.IME || 'JANEZ',
+            priimek: this.selectedGost?.PRIIMEK || 'VZOREC'
+          },
+          true
+        );
+        this.ihisResult = { httpStatus: res.status, action: 'GetKZZ', ...res.data };
+        const zzzs = res.data?.zzzsStev;
+        if (zzzs) {
+          try {
+            const gRes = await fetch('/lookup/gosti?zzzs=' + encodeURIComponent(zzzs));
+            const gJson = await gRes.json();
+            if (gJson.ok && gJson.item) {
+              this.ihisMatchedGost = gJson.item;
+            }
+          } catch (_) {}
+        }
+      },
+
+      // --- ZAVIHEK 3: IKLIB & PDF PODPIS + GESLO ---
+      async generateBasePdf() {
+        const r = await fetch('/api/pdf/generate-izvid', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.pdfForm)
+        });
+        const d = await r.json();
+        if (!d.ok) {
+          if (window.uiAlert) window.uiAlert(d.error || 'Napaka pri izdelavi PDF izvida.', 'PDF Izvid');
+          return null;
+        }
+        this.rawPdfBase64 = d.pdfBase64;
+        this.processedPdfBase64 = d.pdfBase64;
+        this.processedFileName = d.fileName || 'Izvid_ZIS.pdf';
+        this.iklibResult = {
+          step: 'Generiran osnovni A4 PDF izvid (brez MS Worda)',
+          fileName: d.fileName,
+          sizeBytes: d.sizeBytes,
+          meta: d.meta
+        };
+        if (window.RosDirtyGuard && typeof window.RosDirtyGuard.markClean === 'function') {
+          window.RosDirtyGuard.markClean();
+        }
+        return d.pdfBase64;
+      },
+
+      async runIkLibPdfMode(mode) {
+        let basePdf = this.rawPdfBase64;
+        if (!basePdf) {
+          basePdf = await this.generateBasePdf();
+        }
+        if (!basePdf) return;
+
+        const res = await this.callBridge(
+          '/api/iklib/sign-pdf',
+          'POST',
+          {
+            mode,
+            pdfBase64: basePdf,
+            userPassword: this.pdfForm.userPassword,
+            ownerPassword: this.pdfForm.ownerPassword,
+            certPath: this.pdfForm.certPath,
+            certPassword: this.pdfForm.certPassword,
+            reason: this.pdfForm.reason,
+            location: this.pdfForm.location
+          },
+          true
+        );
+
+        const copy = { httpStatus: res.status, ...res.data };
+        if (copy.pdfBase64) {
+          this.processedPdfBase64 = copy.pdfBase64;
+          this.processedFileName =
+            'Izvid_OBR_' + (this.pdfForm.obravnavaId || 'TEST') + '_' + mode.toUpperCase() + '.pdf';
+          delete copy.pdfBase64;
+        }
+        this.iklibResult = copy;
+      },
+
+      async runVarnostnaShemaCheck() {
+        const res = await this.callBridge(
+          '/api/iklib/varnostna-shema/check',
+          'POST',
+          {
+            certPath: this.pdfForm.certPath,
+            certPassword: this.pdfForm.certPassword,
+            okolje: 'Test'
+          },
+          true
+        );
+        this.iklibResult = { httpStatus: res.status, action: 'VarnostnaShema & IKLib KonfigurirajOkolje', ...res.data };
+      },
+
+      downloadProcessedPdf() {
+        if (!this.processedPdfBase64) {
+          if (window.uiAlert) window.uiAlert('Najprej kliknite Generiraj PDF izvid ali enega od gumbov za PAdES podpis.', 'Prenos PDF');
+          return;
+        }
+        const bin = atob(this.processedPdfBase64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const blob = new Blob([bytes], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = this.processedFileName || 'Izvid_ZIS.pdf';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      },
+
+      // --- ZAVIHEK 4: POS TERMINALA TCP/IP ---
+      async runPosAction(actionKind) {
+        if (this.posForm.vendor === 'payten') {
+          let transType = '1';
+          if (actionKind === 'void') transType = '10';
+          else if (actionKind === 'state') transType = '0';
+          else if (actionKind === 'closing') transType = '30';
+
+          const res = await this.callBridge(
+            '/api/pos/payten/transaction',
+            'POST',
+            {
+              useSimulator: this.posForm.useSimulator,
+              host: this.posForm.host,
+              port: Number(this.posForm.port || 18250),
+              transType,
+              amount: this.posForm.amount,
+              reference: this.posForm.reference,
+              rrn: this.posForm.rrn
+            },
+            true
+          );
+          this.posResult = { vendor: 'Payten ECR250a', httpStatus: res.status, ...res.data };
+          if (res.data?.rrn) this.posForm.rrn = res.data.rrn;
+        } else {
+          let wlAction = 'purchase';
+          if (actionKind === 'void') wlAction = 'reversal';
+          else if (actionKind === 'state') wlAction = 'state';
+          else if (actionKind === 'closing') wlAction = 'closing';
+
+          const res = await this.callBridge(
+            '/api/pos/worldline/transaction',
+            'POST',
+            {
+              useSimulator: this.posForm.useSimulator,
+              posId: this.posForm.worldlinePosId,
+              host: this.posForm.worldlineHost,
+              port: Number(this.posForm.worldlinePort || 8080),
+              action: wlAction,
+              amount: this.posForm.amount,
+              invoiceNum: this.posForm.reference,
+              origRef: this.posForm.rrn,
+              origSeq: this.posForm.origSeq
+            },
+            true
+          );
+          this.posResult = { vendor: 'Worldline TIM API', httpStatus: res.status, ...res.data };
+          if (res.data?.transRef) this.posForm.rrn = res.data.transRef;
+          if (res.data?.transSeq) this.posForm.origSeq = res.data.transSeq;
+        }
+      }
+    };
+  };
+</script>
+
+<div
+  class="p-4 sm:p-5 space-y-4"
+  x-data="createZisPrototypeState(<%= JSON.stringify(initBoot) %>)"
+>
+  <!-- Glava pogleda + statusne značke -->
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <h1 class="text-lg font-bold text-slate-900">ROS Web Zdravstvo — Štartni prototip (`:4100` ↔ `RosZisBridge.exe :17443`)</h1>
+      <p class="text-xs text-slate-500">
+        Dual-DB (`DBRECEPC`=`RCPS` + `DBZDR`=`<%= overview.activeZdrUser || 'ZDR1MATEJ' %>`, `EE8MSWIN1250`), ZZZS `IHIS2.dll`, NIJZ `IKLib.dll` (`v3.4.4.0` PAdES + geslo) in TCP/IP POS (`Payten` + `Worldline`).
+      </p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+      <span
+        class="px-2.5 py-1 rounded-full font-bold border"
+        :class="bridgeStatus?.ok ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-rose-50 text-rose-800 border-rose-300'"
+        x-text="bridgeStatus?.ok ? 'RosZisBridge :17443 OK' : 'RosZisBridge NI POVEZAVE'"
+      ></span>
+      <span class="px-2.5 py-1 rounded-full font-mono bg-slate-800 text-white font-semibold">
+        DBZDR: <%= overview.activeZdrUser || 'NI NASTAVLJEN' %>
+      </span>
+    </div>
+  </div>
+
+  <!-- Navigacija 4 diagnostičnih zavihkov LEVO ZGORAJ (justify-start) -->
+  <div class="flex flex-wrap items-center justify-start gap-1.5 border-b border-slate-200 pb-2">
+    <button
+      type="button"
+      @click="switchTab('db')"
+      class="px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer"
+      :class="tab === 'db' ? 'bg-teal-600 text-white shadow-sm' : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'"
+    >1. Baze podatkov (`DBRECEPC` & `DBZDR`)</button>
+    <button
+      type="button"
+      @click="switchTab('ihis2')"
+      class="px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer"
+      :class="tab === 'ihis2' ? 'bg-teal-600 text-white shadow-sm' : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'"
+    >2. ZZZS `IHIS2.dll` & KZZ</button>
+    <button
+      type="button"
+      @click="switchTab('iklib')"
+      class="px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer"
+      :class="tab === 'iklib' ? 'bg-teal-600 text-white shadow-sm' : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'"
+    >3. NIJZ `IKLib.dll` & PDF (podpis + geslo)</button>
+    <button
+      type="button"
+      @click="switchTab('pos')"
+      class="px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer"
+      :class="tab === 'pos' ? 'bg-teal-600 text-white shadow-sm' : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'"
+    >4. POS Terminala TCP/IP (`Payten` & `Worldline`)</button>
+  </div>
+
+  <% if (flashMsg) { %>
+    <div class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-lg text-xs font-medium"><%= flashMsg %></div>
+  <% } %>
+  <% if (flashErr) { %>
+    <div class="p-3 bg-rose-50 border border-rose-300 text-rose-800 rounded-lg text-xs font-medium"><%= flashErr %></div>
+  <% } %>
+  <% if (overview.errors && overview.errors.length > 0) { %>
+    <div class="p-3 bg-amber-50 border border-amber-300 text-amber-900 rounded-lg text-xs space-y-1">
+      <% overview.errors.forEach(function(e) { %>
+        <div>⚠️ <%= e %></div>
+      <% }); %>
+    </div>
+  <% } %>
+
+  <!-- ===================================================================== -->
+  <!-- ZAVIHEK 1: BAZE PODATKOV (DBRECEPC & DBZDR)                           -->
+  <!-- ===================================================================== -->
+  <section x-show="tab === 'db'" x-cloak class="space-y-4">
+    <!-- Glavna akcijska orodna vrstica LEVO ZGORAJ (justify-start) -->
+    <div class="flex flex-wrap items-center justify-start gap-2 bg-white border border-slate-200 rounded-xl p-2.5">
+      <button
+        type="button"
+        @click="openGostF2($el)"
+        class="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+      >
+        <span>🔍 F2</span>
+        <span>Poišči pacienta (`DBRECEPC.GOST`)</span>
+      </button>
+
+      <a
+        href="/?tab=db"
+        class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold"
+      >Osveži pregled</a>
+
+      <form method="POST" action="/api/db/switch-zdr" class="inline">
+        <input type="hidden" name="schema" value="ZDR1MATEJ" />
+        <button
+          type="submit"
+          class="px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer <%= overview.activeZdrUser === 'ZDR1MATEJ' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50' %>"
+        >Shema ZDR1MATEJ</button>
+      </form>
+
+      <form method="POST" action="/api/db/switch-zdr" class="inline">
+        <input type="hidden" name="schema" value="ZDR0MATEJ" />
+        <button
+          type="submit"
+          class="px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer <%= overview.activeZdrUser === 'ZDR0MATEJ' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50' %>"
+        >Shema ZDR0MATEJ</button>
+      </form>
+
+      <a
+        href="/setup"
+        class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold"
+      >Oracle / MS SQL Nastavitve (/setup)</a>
+    </div>
+
+    <!-- Kartice stanja poolov, šumnikov in števcev zapisov -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+      <div class="bg-white border border-slate-200 rounded-xl p-3.5 space-y-1.5">
+        <div class="font-bold text-slate-800 flex items-center justify-between">
+          <span>Pool `DBRECEPC` (Pacienti & Osebje)</span>
+          <span class="px-2 py-0.5 rounded text-[10px] font-bold <%= overview.sumnikiRecepc?.exactMatch ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800' %>">
+            EE8MSWIN1250: <%= overview.sumnikiRecepc?.returned || '-' %>
+          </span>
+        </div>
+        <div class="text-slate-600">Št. zapisov v `GOST`: <strong class="font-mono text-slate-900"><%= overview.counts.gost %></strong></div>
+        <% if (selGost) { %>
+          <div class="pt-1 border-t border-slate-100 text-[11px]">
+            Izbran pacient: <strong class="text-teal-700">[<%= selGost.GOST_ID %>] <%= selGost.NAZIV %></strong>
+            · ZZZS: <span class="font-mono"><%= selGost.ZZZSSTEV || '-' %></span>
+            · Roj.: <span class="font-mono"><%= selGost.DAT_ROJSTVA_EU || '-' %></span>
+          </div>
+        <% } %>
+      </div>
+
+      <div class="bg-white border border-slate-200 rounded-xl p-3.5 space-y-1.5">
+        <div class="font-bold text-slate-800 flex items-center justify-between">
+          <span>Pool `DBZDR` (`<%= overview.activeZdrUser %>`)</span>
+          <span class="px-2 py-0.5 rounded text-[10px] font-bold <%= overview.sumnikiZdr?.exactMatch ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800' %>">
+            EE8MSWIN1250: <%= overview.sumnikiZdr?.returned || '-' %>
+          </span>
+        </div>
+        <div class="grid grid-cols-2 gap-1 text-slate-600">
+          <div>`OBRAVNAV`: <strong class="font-mono text-slate-900"><%= overview.counts.obravnav %></strong></div>
+          <div>`CAKALNA_KNJIGA`: <strong class="font-mono text-slate-900"><%= overview.counts.cakalnaKnjiga %></strong></div>
+          <div>`STORITVE`: <strong class="font-mono text-slate-900"><%= overview.counts.storitve %></strong></div>
+          <div>`DEL_MEST` / `CK_INI`: <strong class="font-mono text-slate-900"><%= overview.counts.delMest %> / <%= overview.counts.ckIni %></strong></div>
+        </div>
+      </div>
+
+      <div class="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2">
+        <div class="font-bold text-slate-800">Hitri F2 izbor pacienta (`GOST_ID`)</div>
+        <div class="flex items-center gap-1.5">
+          <input
+            type="text"
+            readonly
+            :value="selectedGost ? ('[' + selectedGost.GOST_ID + '] ' + selectedGost.NAZIV + (selectedGost.ZZZSSTEV ? ' (ZZZS: ' + selectedGost.ZZZSSTEV + ')' : '')) : ''"
+            @keydown.f2.prevent="openGostF2($el)"
+            placeholder="Pritisnite F2 za iskanje pacienta..."
+            class="flex-1 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-slate-50 font-medium"
+          />
+          <button
+            type="button"
+            @click="openGostF2($el)"
+            class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-teal-50 text-xs font-bold text-teal-700 cursor-pointer"
+          >🔍 F2</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pod-izbira tabel iz DBZDR (poravnano LEVO ZGORAJ) -->
+    <div class="flex flex-wrap items-center justify-start gap-1.5">
+      <button type="button" @click="subDbView = 'obravnav'" class="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer" :class="subDbView === 'obravnav' ? 'bg-slate-800 text-white' : 'bg-white border border-slate-300 text-slate-700'">`OBRAVNAV` (<%= overview.obravnave.length %>)</button>
+      <button type="button" @click="subDbView = 'ck'" class="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer" :class="subDbView === 'ck' ? 'bg-slate-800 text-white' : 'bg-white border border-slate-300 text-slate-700'">`CAKALNA_KNJIGA` (<%= overview.cakalnaKnjiga.length %>)</button>
+      <button type="button" @click="subDbView = 'storitve'" class="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer" :class="subDbView === 'storitve' ? 'bg-slate-800 text-white' : 'bg-white border border-slate-300 text-slate-700'">`STORITVE` (<%= overview.storitve.length %>)</button>
+      <button type="button" @click="subDbView = 'delmest'" class="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer" :class="subDbView === 'delmest' ? 'bg-slate-800 text-white' : 'bg-white border border-slate-300 text-slate-700'">`DEL_MEST` (<%= overview.delMest.length %>)</button>
+      <button type="button" @click="subDbView = 'ckini'" class="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer" :class="subDbView === 'ckini' ? 'bg-slate-800 text-white' : 'bg-white border border-slate-300 text-slate-700'">`CK_INI` (<%= overview.ckIni.length %>)</button>
+    </div>
+
+    <!-- Grid 1: DBZDR.OBRAVNAV -->
+    <div x-show="subDbView === 'obravnav'" class="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+      <table data-grid-filter="true" data-grid-id="zis-dbzdr-obravnav-grid" class="min-w-full text-xs divide-y divide-slate-200">
+        <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
+          <tr>
+            <th class="px-3 py-2 text-left" data-no-filter="1">PDF Izvid</th>
+            <th class="px-3 py-2 text-left">OBRAVNAVA_ID</th>
+            <th class="px-3 py-2 text-left">GOST_ID</th>
+            <th class="px-3 py-2 text-left">Pacient (`PRIIMEKIME`)</th>
+            <th class="px-3 py-2 text-left">Diagnoza</th>
+            <th class="px-3 py-2 text-left">Datum preg.</th>
+            <th class="px-3 py-2 text-left">Začetek</th>
+            <th class="px-3 py-2 text-left">Konec</th>
+            <th class="px-3 py-2 text-left">Status</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          <% overview.obravnave.forEach(function(o) { %>
+            <tr class="hover:bg-slate-50">
+              <td class="px-3 py-1.5 whitespace-nowrap">
+                <button
+                  type="button"
+                  @click='pickObravnavaForPdf(<%- JSON.stringify({ OBRAVNAVA_ID: o.OBRAVNAVA_ID, GOST_ID: o.GOST_ID, PRIIMEKIME: o.PRIIMEKIME, DIAGNOZA: o.DIAGNOZA, DAT_PREG_EU: o.DAT_PREG_EU, ANAMNEZA: o.ANAMNEZA, ZAZNAMEK: o.ZAZNAMEK }).replace(/\x27/g, "&#39;") %>)'
+                  class="px-2 py-1 rounded bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-semibold text-[11px] cursor-pointer"
+                >📄 V PDF</button>
+              </td>
+              <td class="px-3 py-1.5 font-mono font-bold text-slate-900"><%= o.OBRAVNAVA_ID %></td>
+              <td class="px-3 py-1.5 font-mono"><%= o.GOST_ID || '-' %></td>
+              <td class="px-3 py-1.5 font-medium"><%= o.PRIIMEKIME || '-' %></td>
+              <td class="px-3 py-1.5 font-mono text-teal-800"><%= o.DIAGNOZA || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= o.DAT_PREG_EU || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= o.DAT_ZOBR_EU || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= o.DAT_KOBR_EU || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= o.STAT_OBR ?? '-' %></td>
+            </tr>
+          <% }); %>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Grid 2: DBZDR.CAKALNA_KNJIGA -->
+    <div x-show="subDbView === 'ck'" x-cloak class="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+      <table data-grid-filter="true" data-grid-id="zis-dbzdr-ck-grid" class="min-w-full text-xs divide-y divide-slate-200">
+        <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
+          <tr>
+            <th class="px-3 py-2 text-left">CAKALNA_AI</th>
+            <th class="px-3 py-2 text-left">Leto</th>
+            <th class="px-3 py-2 text-left">Pacient</th>
+            <th class="px-3 py-2 text-left">ZZZS št.</th>
+            <th class="px-3 py-2 text-left">Št. napotnice</th>
+            <th class="px-3 py-2 text-left">Nujnost</th>
+            <th class="px-3 py-2 text-left">Čas vpisa</th>
+            <th class="px-3 py-2 text-left">Predviden datum</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          <% overview.cakalnaKnjiga.forEach(function(ck) { %>
+            <tr class="hover:bg-slate-50">
+              <td class="px-3 py-1.5 font-mono font-bold"><%= ck.CAKALNA_AI %></td>
+              <td class="px-3 py-1.5 font-mono"><%= ck.LETO || '-' %></td>
+              <td class="px-3 py-1.5 font-medium"><%= ck.NAZIV_GOSTA || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= ck.ZZZS_STEVILKA || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= ck.STEVILKA_NAPOTNICE || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= ck.STOPNJA_NUJNOSTI_ID || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= ck.CAS_VPISA_EU || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= ck.PREDVIDEN_DATUM_EU || '-' %></td>
+            </tr>
+          <% }); %>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Grid 3: DBZDR.STORITVE -->
+    <div x-show="subDbView === 'storitve'" x-cloak class="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+      <table data-grid-filter="true" data-grid-id="zis-dbzdr-storitve-grid" class="min-w-full text-xs divide-y divide-slate-200">
+        <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
+          <tr>
+            <th class="px-3 py-2 text-left">SIF_STOR</th>
+            <th class="px-3 py-2 text-left">Opis storitve (`OPISSTOR`)</th>
+            <th class="px-3 py-2 text-left">Šifra VZS</th>
+            <th class="px-3 py-2 text-right">Točke</th>
+            <th class="px-3 py-2 text-right">Trajanje (min)</th>
+            <th class="px-3 py-2 text-left">Skupina</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          <% overview.storitve.forEach(function(s) { %>
+            <tr class="hover:bg-slate-50">
+              <td class="px-3 py-1.5 font-mono font-bold"><%= s.SIF_STOR %></td>
+              <td class="px-3 py-1.5"><%= s.OPISSTOR || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= s.SIFRA_VZS || '-' %></td>
+              <td class="px-3 py-1.5 font-mono text-right"><%= s.TOCKSTOR ?? '-' %></td>
+              <td class="px-3 py-1.5 font-mono text-right"><%= s.TRAJSTOR ?? '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= s.SKUPSTOR || '-' %></td>
+            </tr>
+          <% }); %>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Grid 4: DBZDR.DEL_MEST -->
+    <div x-show="subDbView === 'delmest'" x-cloak class="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+      <table data-grid-filter="true" data-grid-id="zis-dbzdr-delmest-grid" class="min-w-full text-xs divide-y divide-slate-200">
+        <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
+          <tr>
+            <th class="px-3 py-2 text-left">SIFRADLM</th>
+            <th class="px-3 py-2 text-left">Opis delovnega mesta</th>
+            <th class="px-3 py-2 text-left">STRM</th>
+            <th class="px-3 py-2 text-left">Oznaka</th>
+            <th class="px-3 py-2 text-left">Terapevt / Zdravnik</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          <% overview.delMest.forEach(function(d) { %>
+            <tr class="hover:bg-slate-50">
+              <td class="px-3 py-1.5 font-mono font-bold"><%= d.SIFRADLM %></td>
+              <td class="px-3 py-1.5"><%= d.OPIS_DLM || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= d.SIFRASTM || '-' %></td>
+              <td class="px-3 py-1.5 font-mono"><%= d.OZNAKA || '-' %></td>
+              <td class="px-3 py-1.5"><%= [d.PRIIMEK, d.IME].filter(Boolean).join(' ') || d.TERAPEVT || '-' %></td>
+            </tr>
+          <% }); %>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Grid 5: DBZDR.CK_INI -->
+    <div x-show="subDbView === 'ckini'" x-cloak class="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+      <table data-grid-filter="true" data-grid-id="zis-dbzdr-ckini-grid" class="min-w-full text-xs divide-y divide-slate-200">
+        <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
+          <tr>
+            <th class="px-3 py-2 text-left">KLJUC</th>
+            <th class="px-3 py-2 text-left">VREDNOST</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          <% overview.ckIni.forEach(function(ci) { %>
+            <tr class="hover:bg-slate-50">
+              <td class="px-3 py-1.5 font-mono font-semibold"><%= ci.KLJUC %></td>
+              <td class="px-3 py-1.5 font-mono text-slate-700"><%= ci.VREDNOST ?? '' %></td>
+            </tr>
+          <% }); %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- ZAVIHEK 2: ZZZS IHIS2.DLL PREK ROSZISBRIDGE.EXE                       -->
+  <!-- ===================================================================== -->
+  <section x-show="tab === 'ihis2'" x-cloak class="space-y-4">
+    <!-- Orodna vrstica LEVO ZGORAJ (justify-start) -->
+    <div class="flex flex-wrap items-center justify-start gap-2 bg-white border border-slate-200 rounded-xl p-2.5">
+      <button
+        type="button"
+        @click="runIhisReadKzz()"
+        :disabled="bridgeBusy"
+        class="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
+      >💳 Preberi KZZ & poišči v `GOST`</button>
+
+      <button
+        type="button"
+        @click="runIhisVerify()"
+        :disabled="bridgeBusy"
+        class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+      >VerifySystem (`IHIS2.dll`)</button>
+
+      <button
+        type="button"
+        @click="runIhisCertificates()"
+        :disabled="bridgeBusy"
+        class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold cursor-pointer"
+      >Seznam certifikatov</button>
+
+      <button
+        type="button"
+        @click="runIhisSignXml()"
+        :disabled="bridgeBusy"
+        class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold cursor-pointer"
+      >Podpiši `<ONL>` XML</button>
+
+      <button
+        type="button"
+        @click="refreshBridgeStatus(false)"
+        class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold cursor-pointer"
+      >Preveri most & žeton</button>
+
+      <button
+        type="button"
+        @click="testUnauthorized401()"
+        class="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-semibold cursor-pointer"
+      >Varnostni test brez žetona (401)</button>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+      <div class="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="font-bold text-slate-800">Parametri klica `IHIS2.dll` (`127.0.0.1:17443`)</h2>
+          <label class="inline-flex items-center gap-1.5 font-semibold text-teal-800 cursor-pointer">
+            <input type="checkbox" x-model="ihisSimulate" class="rounded border-slate-300 text-teal-600" />
+            <span>Simulacija čitalca (brez fizične PK/KZZ)</span>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">ZZZS številka za KZZ simulacijo / iskanje v `GOST`</label>
+            <div class="flex gap-1.5">
+              <input type="text" x-model="ihisSimZzzs" class="flex-1 border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+              <button type="button" @click="openGostF2($el)" class="px-2.5 py-1.5 rounded border border-slate-300 bg-slate-50 hover:bg-teal-50 font-bold text-teal-700 cursor-pointer">F2</button>
+            </div>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Naziv certifikata (`SignXMLElement`)</label>
+            <input type="text" x-model="ihisCertName" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">Vhodni ZZZS `<ONL>` XML dokument za podpis</label>
+          <textarea x-model="ihisXmlInput" rows="6" class="w-full border border-slate-300 rounded p-2 font-mono text-[11px]"></textarea>
+        </div>
+      </div>
+
+      <div class="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <h2 class="font-bold text-slate-800">Odgovor `RosZisBridge.exe` & ujemanje v `DBRECEPC.GOST`</h2>
+
+        <template x-if="ihisMatchedGost">
+          <div class="p-3 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-900 space-y-0.5">
+            <div class="font-bold">✔ Pacient najden v `DBRECEPC.GOST` po `ZZZSSTEV`:</div>
+            <div>
+              <span class="font-mono font-bold" x-text="'[' + ihisMatchedGost.GOST_ID + ']'"></span>
+              <span class="font-semibold ml-1" x-text="ihisMatchedGost.NAZIV"></span>
+              · ZZZS: <span class="font-mono" x-text="ihisMatchedGost.ZZZSSTEV"></span>
+              · Roj.: <span class="font-mono" x-text="ihisMatchedGost.DAT_ROJSTVA_EU || '-'"></span>
+            </div>
+          </div>
+        </template>
+
+        <pre
+          class="bg-slate-900 text-emerald-300 rounded-lg p-3 font-mono text-[11px] overflow-auto max-h-80"
+          x-text="ihisResult ? JSON.stringify(ihisResult, null, 2) : 'Kliknite eno od akcij v zgornji orodni vrstici...'"
+        ></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- ZAVIHEK 3: NIJZ IKLIB.DLL & PDF IZVID (PODPIS + GESLO)                -->
+  <!-- ===================================================================== -->
+  <section x-show="tab === 'iklib'" x-cloak class="space-y-4">
+    <!-- Orodna vrstica LEVO ZGORAJ (justify-start) -->
+    <div class="flex flex-wrap items-center justify-start gap-2 bg-white border border-slate-200 rounded-xl p-2.5">
+      <button
+        type="button"
+        @click="runIkLibPdfMode('sign_and_encrypt')"
+        :disabled="bridgeBusy"
+        class="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
+      >⭐ 3) PAdES podpis + zaščita z geslom</button>
+
+      <button
+        type="button"
+        @click="runIkLibPdfMode('sign')"
+        :disabled="bridgeBusy"
+        class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+      >1) Samo PAdES podpis (za CRPP)</button>
+
+      <button
+        type="button"
+        @click="runIkLibPdfMode('encrypt')"
+        :disabled="bridgeBusy"
+        class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold cursor-pointer"
+      >2) Samo zaščita PDF z geslom</button>
+
+      <button
+        type="button"
+        @click="generateBasePdf()"
+        class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold cursor-pointer"
+      >Generiraj osnovni PDF izvid</button>
+
+      <button
+        type="button"
+        @click="runVarnostnaShemaCheck()"
+        :disabled="bridgeBusy"
+        class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold cursor-pointer"
+      >Preveri certifikat & `IKLib`</button>
+
+      <button
+        type="button"
+        @click="downloadProcessedPdf()"
+        class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+      >⬇ Prenesi PDF</button>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+      <form data-dirty-guard="true" @submit.prevent="generateBasePdf()" class="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="font-bold text-slate-800">Podatki zdravniškega izvida (`GOST` + `OBRAVNAV`) & certifikata</h2>
+          <button type="button" @click="openGostF2($el)" class="px-2.5 py-1 rounded border border-slate-300 bg-slate-50 hover:bg-teal-50 font-bold text-teal-700 cursor-pointer">🔍 F2 Pacient</button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div class="sm:col-span-2">
+            <label class="block font-semibold text-slate-600 mb-1">Pacient (`GOST.NAZIV`)</label>
+            <input type="text" x-model="pdfForm.pacientNaziv" class="w-full border border-slate-300 rounded px-2.5 py-1.5" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">ZZZS št. (`ZZZSSTEV`)</label>
+            <input type="text" x-model="pdfForm.zzzsStev" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Datum rojstva (`dd.mm.yyyy`)</label>
+            <input type="text" data-ros-date="true" placeholder="dd.mm.yyyy" maxlength="10" x-model="pdfForm.datumRojstvaEu" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Št. obravnave (`OBRAVNAVA_ID`)</label>
+            <input type="number" x-model="pdfForm.obravnavaId" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Datum izvida (`dd.mm.yyyy`)</label>
+            <input type="text" data-ros-date="true" placeholder="dd.mm.yyyy" maxlength="10" x-model="pdfForm.datumObravnaveEu" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">Diagnoza (`MKB-10`)</label>
+          <input type="text" x-model="pdfForm.diagnoza" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">Anamneza in klinični status</label>
+          <textarea x-model="pdfForm.anamnezaInStatus" rows="3" class="w-full border border-slate-300 rounded p-2"></textarea>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100">
+          <div>
+            <label class="block font-semibold text-teal-800 mb-1">Geslo za odpiranje PDF (`UserPass`)</label>
+            <input type="text" x-model="pdfForm.userPassword" class="w-full border border-teal-300 bg-teal-50/40 rounded px-2.5 py-1.5 font-mono font-bold" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Pot do `.p12` / `.pfx` certifikata</label>
+            <input type="text" x-model="pdfForm.certPath" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Geslo certifikata</label>
+            <input type="password" x-model="pdfForm.certPassword" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+          </div>
+        </div>
+      </form>
+
+      <div class="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <h2 class="font-bold text-slate-800">Rezultat `IKLib.dll` (`RosIkBridge.dll` in-proc CLR) & kriptografska verifikacija</h2>
+
+        <template x-if="iklibResult && iklibResult.verification">
+          <div class="p-3 rounded-lg border space-y-1" :class="iklibResult.ok ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-rose-50 border-rose-300 text-rose-900'">
+            <div class="font-bold flex items-center justify-between">
+              <span x-text="'Režim: ' + (iklibResult.mode || '-')"></span>
+              <span class="font-mono text-[11px]" x-text="iklibResult.outputSizeBytes + ' B'"></span>
+            </div>
+            <div>Šifriran z geslom (`IsEncrypted`): <strong x-text="iklibResult.verification.isEncrypted ? 'DA (AES)' : 'NE'"></strong></div>
+            <div>Št. PAdES podpisov: <strong x-text="iklibResult.verification.signatureCount"></strong> · Kriptografsko veljaven (`Verify()`): <strong x-text="iklibResult.verification.allSignaturesValid ? 'DA (100 % VELJAVEN)' : 'NE'"></strong></div>
+            <div class="text-[11px] font-mono truncate" x-text="'Motor: ' + (iklibResult.engineUsed || '-')"></div>
+          </div>
+        </template>
+
+        <pre
+          class="bg-slate-900 text-emerald-300 rounded-lg p-3 font-mono text-[11px] overflow-auto max-h-80"
+          x-text="iklibResult ? JSON.stringify(iklibResult, null, 2) : 'Izberite enega od 3 načinov podpisovanja / šifriranja v orodni vrstici levo zgoraj...'"
+        ></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- ZAVIHEK 4: POS TERMINALA TCP/IP (PAYTEN ECR250a & WORLDLINE TIM API)  -->
+  <!-- ===================================================================== -->
+  <section x-show="tab === 'pos'" x-cloak class="space-y-4">
+    <!-- Orodna vrstica LEVO ZGORAJ (justify-start) -->
+    <div class="flex flex-wrap items-center justify-start gap-2 bg-white border border-slate-200 rounded-xl p-2.5">
+      <button
+        type="button"
+        @click="runPosAction('sale')"
+        :disabled="bridgeBusy"
+        class="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
+      >💳 Nakup (Sale / Purchase)</button>
+
+      <button
+        type="button"
+        @click="runPosAction('void')"
+        :disabled="bridgeBusy"
+        class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+      >↩ Storno (Void / Reversal)</button>
+
+      <button
+        type="button"
+        @click="runPosAction('state')"
+        :disabled="bridgeBusy"
+        class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+      >📡 Status / Init terminala</button>
+
+      <button
+        type="button"
+        @click="runPosAction('closing')"
+        :disabled="bridgeBusy"
+        class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold cursor-pointer"
+      >🧾 Zaključek dneva</button>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+      <div class="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="font-bold text-slate-800">Nastavitve POS TCP/IP terminala</h2>
+          <label class="inline-flex items-center gap-1.5 font-semibold text-teal-800 cursor-pointer">
+            <input type="checkbox" x-model="posForm.useSimulator" class="rounded border-slate-300 text-teal-600" />
+            <span>Uporabi lokalni simulator (`:18250` / TIM Sim)</span>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Protokol terminala</label>
+            <select x-model="posForm.vendor" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-semibold">
+              <option value="payten">Payten / Ingenico ECR250a</option>
+              <option value="worldline">Worldline / SIX TIM API</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Znesek (EUR)</label>
+            <input type="text" x-model="posForm.amount" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono font-bold" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Referenca / Št. računa</label>
+            <input type="text" x-model="posForm.reference" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+          </div>
+        </div>
+
+        <template x-if="posForm.vendor === 'payten'">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Payten IP naslov</label>
+              <input type="text" x-model="posForm.host" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Payten TCP vrata</label>
+              <input type="number" x-model="posForm.port" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">RRN za storno</label>
+              <input type="text" x-model="posForm.rrn" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+            </div>
+          </div>
+        </template>
+
+        <template x-if="posForm.vendor === 'worldline'">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Worldline POS ID</label>
+              <input type="text" x-model="posForm.worldlinePosId" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Worldline IP naslov</label>
+              <input type="text" x-model="posForm.worldlineHost" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-600 mb-1">Worldline TCP vrata</label>
+              <input type="number" x-model="posForm.worldlinePort" class="w-full border border-slate-300 rounded px-2.5 py-1.5 font-mono" />
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <div class="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        <h2 class="font-bold text-slate-800">POS Slip & strukturirani odgovor (`SLIP_EMA` / `RACUNI_PLACILA`)</h2>
+        <template x-if="posResult && (posResult.slipText || posResult.merchantReceipt)">
+          <pre class="bg-amber-50 border border-amber-300 text-slate-900 rounded-lg p-3 font-mono text-[11px] whitespace-pre-wrap" x-text="posResult.slipText || posResult.merchantReceipt"></pre>
+        </template>
+        <pre
+          class="bg-slate-900 text-emerald-300 rounded-lg p-3 font-mono text-[11px] overflow-auto max-h-72"
+          x-text="posResult ? JSON.stringify(posResult, null, 2) : 'Zaženite Nakup, Storno ali Status terminala v orodni vrstici levo zgoraj...'"
+        ></pre>
+      </div>
+    </div>
+  </section>
+</div>

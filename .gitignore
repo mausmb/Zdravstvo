@@ -1,0 +1,55 @@
+# =============================================================================
+# ROS Web Zdravstvo + RosZisBridge — Stroga Git zaščita
+# Repozitorij: https://github.com/mausmb/Zdravstvo.git
+# =============================================================================
+
+# 1. STROGA IZKLJUČITEV legacy klonov in binarnih knjižnic
+/Delphi/
+Delphi/
+/delphi/
+/IKLIB/
+IKLIB/
+/iklib/
+
+# 2. Izključitev prevedenih binarnih datotek in izhodne mape mostu
+RosZisBridge/bin/
+RosZisBridge/Win32/
+RosZisBridge/Win64/
+RosZisBridge/Logs/
+RosZisBridge/RosZisBridge.ini
+RosZisBridge/__history/
+RosZisBridge/__recovery/
+
+*.exe
+*.dll
+*.tlb
+*.dcu
+*.dcp
+*.bpl
+*.map
+*.rsm
+*.tds
+*.drc
+*.local
+*.identcache
+*.projdata
+*.tvsconfig
+*.stat
+*.dsk
+*.~*
+
+# 3. Stroga zaščita certifikatov in zasebnih ključev
+*.p12
+*.pfx
+*.key
+*.pem
+
+# 4. Node.js, lokalna konfiguracija z gesli in seje
+node_modules/
+config/config.json
+config/sessions/
+sessions/
+.env
+.env.*
+*.log
+npm-debug.log*

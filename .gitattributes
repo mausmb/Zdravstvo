@@ -1,0 +1,15 @@
+# Ohranitev izvorne kodne tabele Windows-1250 (CP1250 brez UTF-8 BOM) in CRLF za Delphi kodo
+RosZisBridge/*.dpr text eol=crlf
+RosZisBridge/*.pas text eol=crlf
+RosZisBridge/*.dfm text eol=crlf
+RosZisBridge/**/*.pas text eol=crlf
+RosZisBridge/**/*.dfm text eol=crlf
+RosZisBridge/*.bat text eol=crlf
+*.bat text eol=crlf
+
+# Web aplikacija in dokumentacija (UTF-8)
+*.js text eol=lf
+*.json text eol=lf
+*.ejs text eol=lf
+*.md text
+*.MD text

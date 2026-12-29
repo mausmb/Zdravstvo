@@ -1,0 +1,43 @@
+{
+  "appPort": 4100,
+  "appHost": "0.0.0.0",
+  "dbType": "ORACLE",
+  "geslomix": 0,
+  "oracle": {
+    "clientMode": "64bit",
+    "clientPath64": "C:\\oracle\\instantclient_19_24",
+    "tnsAdmin": "C:\\app\\client\\pc\\product\\12.1.0\\client_1\\network\\admin"
+  },
+  "mssql": {
+    "host": "192.168.3.9",
+    "port": 1433
+  },
+  "connections": {
+    "DBRECEPC": {
+      "dbType": "ORACLE",
+      "user": "RCPS",
+      "password": "",
+      "connectString": "ROS",
+      "host": "192.168.3.9",
+      "port": 1433,
+      "database": "ROSRECEPC"
+    },
+    "DBZDR": {
+      "dbType": "ORACLE",
+      "user": "ZDR1MATEJ",
+      "password": "",
+      "connectString": "ROS",
+      "host": "192.168.3.9",
+      "port": 1433,
+      "database": "ROSZDR"
+    }
+  },
+  "bridge": {
+    "url": "http://127.0.0.1:17443",
+    "sharedSecret": "RosZisBridge_Dev_HMAC_Secret_2026!",
+    "tokenTtlSec": 900,
+    "paytenSimPort": 18250,
+    "defaultCertPath": "dev-test-cert.p12",
+    "defaultCertPass": "RosDevTest2026!"
+  }
+}
