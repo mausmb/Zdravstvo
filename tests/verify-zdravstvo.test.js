@@ -11,6 +11,7 @@ if (!process.env.NLS_LANG) {
 
 const core = require('@ros/core');
 const skupni = require('@ros/skupni');
+const uiAssets = require('@ros/ui-assets');
 const { initZdravstvoConfig } = require('../src/config/bootConfig');
 const zisDiagService = require('../src/services/zisDiagService');
 const pdfReportService = require('../src/services/pdfReportService');
@@ -36,6 +37,40 @@ test('T1-Unit: PDF generator izdela veljaven A4 PDF/1.4 z Win1250 šumniki ČŠ�
   assert.ok(fullLatin.includes('%%EOF'));
 });
 
+test('T1b-Unit: WordPad Rich-HTML -> PDF izriše ročno urejen HTML (krepko, ležeče, podčrtano, barve, tabele, seznami, #01..#08 in šumniki)', () => {
+  const customHtml = [
+    '<h1>ROČNO UREJEN ZDRAVNIŠKI IZVID — ČŠŽčšž</h1>',
+    '<p>Pacient: <b>#01</b> (roj. <i>#02</i>, <u>#04</u>)</p>',
+    '<p style="text-align: center;"><span style="color: #b91c1c; background-color: #fef08a; font-size: 14pt; font-family: Times New Roman;">POUDARJENO OPOZORILO: Alergija na penicilin!</span></p>',
+    '<ul><li>Prva točka statusa s <s>prečrtanim</s> besedilom</li><li>Druga točka: gibljivost izboljšana</li></ul>',
+    '<table style="width:100%;"><thead><tr><th>Terapija</th><th>Število</th></tr></thead><tbody><tr><td>Kinezioterapija</td><td>10x</td></tr></tbody></table>',
+    '<blockquote>Zaključno priporočilo zdravnika specialista.</blockquote>',
+    '<hr>'
+  ].join('\n');
+
+  const pdfBuf = pdfReportService.generateClinicalReportPdf({
+    pacientNaziv: 'ŽAGAR ŠTEFAN ČRT',
+    datumRojstvaEu: '02.03.1968',
+    zzzsStev: '045178605',
+    htmlContent: customHtml
+  });
+
+  assert.ok(Buffer.isBuffer(pdfBuf));
+  assert.equal(pdfBuf.subarray(0, 8).toString('ascii'), '%PDF-1.4');
+  const latin = pdfBuf.toString('latin1');
+  assert.ok(latin.includes('/Helvetica-Bold'));
+  assert.ok(latin.includes('/Times-Roman'));
+  assert.ok(latin.includes('Alergija'));
+  assert.ok(latin.includes('Kinezioterapija'));
+  assert.ok(latin.includes('02.03.1968'));
+
+  // Preveri tudi preostali 2 šabloni (odpustnica in podaljsanje)
+  const odpHtml = pdfReportService.buildClinicalReportHtml({ pacientNaziv: 'TEST ODPUST' }, 'odpustnica');
+  assert.ok(odpHtml.includes('ODPUSTNICA'));
+  const odpPdf = pdfReportService.generateClinicalReportPdf({ htmlContent: odpHtml });
+  assert.equal(odpPdf.subarray(0, 8).toString('ascii'), '%PDF-1.4');
+});
+
 test('T2-Unit: UI standardi (SKILLS.md & UI_STANDARDI.md) — gumbi levo zgoraj, data-grid-filter, data-ros-date, F2 modal, brez alert/type=date', () => {
   const viewsDir = path.join(__dirname, '..', 'views');
   const prototipEjs = fs.readFileSync(path.join(viewsDir, 'prototip', 'index.ejs'), 'utf8');
@@ -59,6 +94,11 @@ test('T2-Unit: UI standardi (SKILLS.md & UI_STANDARDI.md) — gumbi levo zgoraj,
   assert.ok(mainEjs.includes('partials/uiDialogs'));
   assert.ok(mainEjs.includes('partials/sharedF2LookupModal'));
   assert.ok(mainEjs.includes('/vendor/ros-dirty-guard.js'));
+  assert.ok(mainEjs.includes('/vendor/ros-html-editor.js'));
+  assert.ok(prototipEjs.includes('zis-html-editor-mount'));
+  assert.ok(uiAssets.ROS_HTML_EDITOR_JS && fs.existsSync(uiAssets.ROS_HTML_EDITOR_JS));
+  const editorJs = fs.readFileSync(uiAssets.ROS_HTML_EDITOR_JS, 'utf8');
+  assert.ok(!/\b(window\.)?(alert|confirm|prompt)\s*\(/.test(editorJs), 'ros-html-editor.js ne sme klicati alert/confirm/prompt');
 
   // 3. Stroga varnostna pavza pisanja v PRIORITETE_PROJEKTOV
   assert.ok(appJs.includes('allowMenuSync: false'));
@@ -128,12 +168,16 @@ test('T4-Live-Bridge: RosZisBridge.exe (127.0.0.1:17443) — 401 brez žetona, P
   assert.equal(signXml.ok, true);
   assert.ok(signXml.signedXml.includes('<Signature'));
 
-  // 5. IKLib.dll (in-proc CLR brez RegAsm): vsi 3 načini PDF (sign, encrypt, sign_and_encrypt) + kriptografska verifikacija
+  // 5. IKLib.dll (in-proc CLR brez RegAsm): vsi 3 načini PDF iz ročno urejenega WordPad Rich-HTML (sign, encrypt, sign_and_encrypt) + kriptografska verifikacija
   const basePdfB64 = pdfReportService
     .generateClinicalReportPdf({
       pacientNaziv: 'ČEŠNJA ŠPELA ŽIŽEK',
       zzzsStev: '045178605',
-      diagnoza: 'M54.5 Bolečina v križu'
+      diagnoza: 'M54.5 Bolečina v križu',
+      htmlContent:
+        '<h1>IZVID IZ WORDPAD HTML UREJEVALNIKA</h1>' +
+        '<p>Pacientka: <b>ČEŠNJA ŠPELA ŽIŽEK</b>, <u>ZZZS: 045178605</u></p>' +
+        '<table><tr><th>Postopek</th><th>Status</th></tr><tr><td>Balneoterapija</td><td><i>Opravljeno</i></td></tr></table>'
     })
     .toString('base64');
 

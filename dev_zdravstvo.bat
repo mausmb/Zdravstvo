@@ -30,5 +30,5 @@ if exist "%~dp0RosZisBridge\bin\RosZisBridge.exe" (
     )
 )
 
-node src/server.js
+node --watch --watch-path=src --watch-path=views src/server.js
 endlocal

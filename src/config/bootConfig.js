@@ -26,6 +26,7 @@ function initZdravstvoConfig() {
     iniDb: 'DBZDR',
     kronologijaTable: 'KRONOLOGIJA',
     kronologijaSeq: 'KRONOLOG_AI',
+    kronologijaDb: 'DBRECEPC',
     defaultProjektId: 1003
   });
 
