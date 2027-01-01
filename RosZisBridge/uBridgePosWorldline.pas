@@ -261,6 +261,8 @@ begin
     PosId := Trim(GetJsonStr(ReqBody, 'posId', GBridgeConfig.WorldlineDefaultPosId));
     Host := Trim(GetJsonStr(ReqBody, 'host', GBridgeConfig.WorldlineDefaultHost));
     Port := GetJsonInt(ReqBody, 'port', GBridgeConfig.WorldlineDefaultPort);
+    if (not SameText(Host, GBridgeConfig.WorldlineDefaultHost)) and (not SameText(Host, '127.0.0.1')) then
+      raise Exception.Create('Varnostna zapora: nedovoljen Worldline POS gostitelj (dovoljen le nastavljeni DefaultHost ali 127.0.0.1).');
     TimeoutMs := GetJsonInt(ReqBody, 'connectTimeoutMs', GBridgeConfig.WorldlineConnectTimeoutMs);
     if TimeoutMs < 200 then
       TimeoutMs := 200;

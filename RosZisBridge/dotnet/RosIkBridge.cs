@@ -234,12 +234,20 @@ namespace RosZis
             {
                 resolvedPath = Path.Combine(_binDir, "dev-test-cert.p12");
             }
+            if (resolvedPath.StartsWith("\\\\") || resolvedPath.StartsWith("//") || resolvedPath.Contains(".."))
+            {
+                throw new Exception("Varnostna zapora: UNC poti in relativni odmiki (..) za certPath niso dovoljeni.");
+            }
             if (!File.Exists(resolvedPath))
             {
                 throw new Exception("Datoteka s certifikatom ne obstaja: " + resolvedPath);
             }
 
-            var flags = importToWindowsStore
+            // Varnostna zapora: uvoz PFX v Windows CurrentUser\My prek HTTP API je privzeto onemogočen
+            bool allowStoreImport = string.Equals(Environment.GetEnvironmentVariable("ROS_BRIDGE_ALLOW_CERT_IMPORT"), "1", StringComparison.Ordinal);
+            bool effectiveImportToStore = importToWindowsStore && allowStoreImport;
+
+            var flags = effectiveImportToStore
                 ? (X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable)
                 : (X509KeyStorageFlags.Exportable | X509KeyStorageFlags.UserKeySet);
 
@@ -249,7 +257,7 @@ namespace RosZis
                 throw new Exception("Certifikat nima zasebnega ključa (HasPrivateKey=false).");
             }
 
-            if (importToWindowsStore)
+            if (effectiveImportToStore)
             {
                 var store = new X509Store(StoreName.My, StoreLocation.CurrentUser);
                 store.Open(OpenFlags.ReadWrite);
@@ -314,7 +322,9 @@ namespace RosZis
                 }
                 if (string.IsNullOrEmpty(ownerPassword))
                 {
-                    ownerPassword = userPassword + "_RosOwnerKey!";
+                    byte[] rndBytes = new byte[24];
+                    using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) { rng.GetBytes(rndBytes); }
+                    ownerPassword = Convert.ToBase64String(rndBytes);
                 }
                 outputPdf = EncryptPdfWithIkLibIText(asm, inputPdf, userPassword, ownerPassword);
                 engineUsed = "IKLib.iTextSharp.PdfStamper.SetEncryption(AES_128)";
@@ -367,7 +377,9 @@ namespace RosZis
                 }
                 if (string.IsNullOrEmpty(ownerPassword))
                 {
-                    ownerPassword = userPassword + "_RosOwnerKey!";
+                    byte[] rndBytes = new byte[24];
+                    using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) { rng.GetBytes(rndBytes); }
+                    ownerPassword = Convert.ToBase64String(rndBytes);
                 }
 
                 cert = LoadSigningCertificate(

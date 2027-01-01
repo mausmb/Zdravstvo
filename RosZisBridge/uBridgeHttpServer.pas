@@ -189,15 +189,17 @@ begin
         Exit(False);
       end;
       Obj := TJSONObject(Val);
-      if Obj.GetValue('exp') <> nil then
+      if Obj.GetValue('exp') = nil then
       begin
-        ExpVal := StrToInt64Def(Obj.GetValue('exp').Value, 0);
-        NowUnix := DateTimeToUnix(Now, False);
-        if (ExpVal > 0) and (ExpVal + 30 < NowUnix) then
-        begin
-          ErrReason := 'Žeton X-Ros-Bridge-Token je potekel.';
-          Exit(False);
-        end;
+        ErrReason := 'Žeton X-Ros-Bridge-Token nima obveznega polja exp.';
+        Exit(False);
+      end;
+      ExpVal := StrToInt64Def(Obj.GetValue('exp').Value, 0);
+      NowUnix := DateTimeToUnix(Now, False);
+      if (ExpVal <= 0) or (ExpVal + 30 < NowUnix) then
+      begin
+        ErrReason := 'Žeton X-Ros-Bridge-Token je potekel ali neveljaven.';
+        Exit(False);
       end;
     finally
       Val.Free;
@@ -223,6 +225,8 @@ begin
   RawStr := '';
   if (ARequestInfo.PostStream <> nil) and (ARequestInfo.PostStream.Size > 0) then
   begin
+    if ARequestInfo.PostStream.Size > (20 * 1024 * 1024) then
+      raise Exception.Create('Zahtevek presega najveèjo dovoljeno velikost (20 MB).');
     ARequestInfo.PostStream.Position := 0;
     SetLength(Bytes, ARequestInfo.PostStream.Size);
     ARequestInfo.PostStream.ReadBuffer(Bytes[0], Length(Bytes));

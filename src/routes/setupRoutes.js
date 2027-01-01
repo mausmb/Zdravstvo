@@ -58,7 +58,7 @@ router.post('/save', async (req, res) => {
       ...existing,
       appPort: Number(b.appPort || existing.appPort || 4100),
       dbType: globalDbType,
-      geslomix: Number(b.geslomix ?? existing.geslomix ?? 0) ? 1 : 0,
+      geslomix: Number(b.geslomix ?? existing.geslomix ?? 1) ? 1 : 0,
       oracle: {
         ...(existing.oracle || {}),
         clientMode: '64bit',
@@ -85,9 +85,11 @@ router.post('/save', async (req, res) => {
 
     await dbManager.initPools(true);
 
-    const iniImportPath = String(b.importIniPath || '').trim();
     let extraMsg = '';
-    if (iniImportPath && fs.existsSync(iniImportPath) && typeof localConfig.parseDelphiIniBuffer === 'function') {
+    if (String(b.importIniPath || '').trim()) {
+      extraMsg = ' (Branje lokalne poti strežnika importIniPath je iz varnostnih razlogov onemogočeno.)';
+    }
+    if (false) {
       const sections = localConfig.parseDelphiIniBuffer(fs.readFileSync(iniImportPath));
       if (typeof iniService.ensureIniTableAndSeed === 'function') {
         await iniService.ensureIniTableAndSeed(sections);

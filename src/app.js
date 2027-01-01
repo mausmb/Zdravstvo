@@ -129,8 +129,8 @@ function createApp(options = {}) {
   });
 
   // Healthcheck in Readiness (/api/ready za zaslon "Nalaganje aplikacije…")
-  app.get('/health', (_req, res) => {
-    res.json({
+  app.get('/health', (req, res) => {
+    res.json(securityMiddleware.sanitizeHealthPayload({
       ok: true,
       app: 'ros-web-zdravstvo',
       port: Number(localConfig.loadConfig()?.appPort || 4100),
@@ -141,7 +141,7 @@ function createApp(options = {}) {
       dbType: dbManager.getDbType(),
       pools: dbManager.getPoolStatus(),
       timestamp: new Date().toISOString()
-    });
+    }, req));
   });
 
   app.get('/api/ready', (_req, res) => {
@@ -149,8 +149,8 @@ function createApp(options = {}) {
     res.status(st.ready ? 200 : 503).json(st);
   });
 
-  // /setup zaslon za DBRECEPC, DBZDR (Oracle / MS SQL) in RosZisBridge
-  app.use('/setup', setupRoutes);
+  // /setup zaslon za DBRECEPC, DBZDR (Oracle / MS SQL) in RosZisBridge (zaščiteno po prvi nastavitvi)
+  app.use('/setup', securityMiddleware.createSetupGuardMiddleware(), setupRoutes);
 
   // Enotna prijava, menjava gesla, odjava in Keep-Alive (@ros/skupni)
   app.use(

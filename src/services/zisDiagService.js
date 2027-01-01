@@ -133,30 +133,8 @@ async function loadDualDbOverview({ gostId = 0, q = '' } = {}) {
        ORDER BY O.OBRAVNAVA_ID DESC`,
       40
     );
-    let obrRows = await queryRunner.query(obrSql, obrBinds, { db: 'DBZDR', skipAudit: true });
-    // Če izbrani GOST_ID v tej testni shemi nima obravnav, prikaži zadnjih 40 obravnav v shemi
-    if (obrRows.length === 0 && Number(gostId) > 0) {
-      const fallbackObrSql = zdrDialect.limitQuery(
-        `SELECT
-            O.OBRAVNAVA_ID,
-            O.GOST_ID,
-            O.PRIIMEKIME,
-            O.DIAGNOZA,
-            O.ZDR_LEC,
-            O.DAT_PREG,
-            O.DAT_ZOBR,
-            O.DAT_KOBR,
-            O.STAT_OBR,
-            O.SOBA,
-            O.ANAMNEZA,
-            O.ZAZNAMEK,
-            O.SLUZBA
-         FROM OBRAVNAV O
-         ORDER BY O.OBRAVNAVA_ID DESC`,
-        40
-      );
-      obrRows = await queryRunner.query(fallbackObrSql, {}, { db: 'DBZDR', skipAudit: true });
-    }
+    const obrRows = await queryRunner.query(obrSql, obrBinds, { db: 'DBZDR', skipAudit: true });
+    // Varnostno/ZVOP-2 pravilo: če izbrani gostId nima obravnav, NE prikazuj obravnav drugih pacientov!
 
     result.obravnave = (obrRows || []).map((r) => ({
       ...r,
@@ -257,23 +235,32 @@ async function loadDualDbOverview({ gostId = 0, q = '' } = {}) {
 }
 
 async function switchOracleZdrPreset(schemaName) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Preklop testnih shem DBZDR je v produkciji onemogočen.');
+  }
   const clean = String(schemaName || '').trim().toUpperCase();
   if (!['ZDR1MATEJ', 'ZDR0MATEJ'].includes(clean)) {
     throw new Error('Dovoljeni prednastavitvi za prototip sta ZDR1MATEJ in ZDR0MATEJ.');
   }
   const existing = localConfig.loadConfig(true);
+  const envPwd = process.env[`ROS_ZDR_PRESET_${clean}_PASSWORD`];
+  const nextDbZdr = {
+    ...(existing.connections?.DBZDR || {}),
+    dbType: 'ORACLE',
+    sameAs: '',
+    user: clean,
+    connectString: existing.connections?.DBZDR?.connectString || 'ROS'
+  };
+  if (envPwd) {
+    nextDbZdr.plainPassword = envPwd;
+  } else {
+    nextDbZdr.password = '********';
+  }
   localConfig.saveConfig({
     ...existing,
     connections: {
       ...(existing.connections || {}),
-      DBZDR: {
-        ...(existing.connections?.DBZDR || {}),
-        dbType: 'ORACLE',
-        sameAs: '',
-        user: clean,
-        plainPassword: clean.toLowerCase(),
-        connectString: existing.connections?.DBZDR?.connectString || 'ROS'
-      }
+      DBZDR: nextDbZdr
     }
   });
   await dbManager.initPools(true);

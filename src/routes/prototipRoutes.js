@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { gostService } = require('@ros/skupni');
-const { queryRunner, rosBridgeService } = require('@ros/core');
+const { queryRunner, rosBridgeService, kronologijaService } = require('@ros/core');
 const zisDiagService = require('../services/zisDiagService');
 const pdfReportService = require('../services/pdfReportService');
 
@@ -17,6 +17,17 @@ function createPrototipRoutes() {
         : 'db';
       const gostId = Number(req.query.gostId || 0);
       const overview = await zisDiagService.loadDualDbOverview({ gostId });
+
+      // ZVOP-2 revizijska sled dostopa do zdravstvenih podatkov (KRONOLOGIJA, OBRAT_ID = 1919)
+      if (gostId > 0 || (overview.obravnave && overview.obravnave.length > 0)) {
+        const u = req.session?.user;
+        await kronologijaService.logKronologija({
+          osebaId: u?.osebaId || u?.id || 0,
+          obratId: 1919,
+          opis: `ZVOP-2 ZIS pregled: gostId=${gostId || 0}, obravnave=${overview.obravnave?.length || 0}, cakalna=${overview.cakalnaKnjiga?.length || 0}`,
+          force: true
+        }).catch(() => {});
+      }
       const bridgeAuth = zisDiagService.issueBridgeToken(req.session?.user);
       const bridgeCfg = zisDiagService.getBridgeSettings();
 
@@ -61,8 +72,15 @@ function createPrototipRoutes() {
   // Skupne RosBridge rute (/api/bridge/token, /api/bridge/config) iz @ros/core
   router.use('/api/bridge', rosBridgeService.createRosBridgeRoutes());
 
-  // Preklop testne Oracle ZIS sheme ZDR1MATEJ <-> ZDR0MATEJ
+  // Preklop testne Oracle ZIS sheme — samo za administratorje (XXL) in izklopljeno v produkciji
   router.post('/api/db/switch-zdr', async (req, res) => {
+    const u = req.session?.user;
+    if (!u || (!u.isAdmin && !u.isXXL)) {
+      return res.status(403).json({ ok: false, error: 'Preklop sheme DBZDR je dovoljen samo administratorjem (XXL).' });
+    }
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(403).json({ ok: false, error: 'Preklop testnih shem DBZDR je v produkciji onemogočen.' });
+    }
     try {
       const schema = String(req.body?.schema || '').trim().toUpperCase();
       const pools = await zisDiagService.switchOracleZdrPreset(schema);
@@ -207,6 +225,15 @@ function createPrototipRoutes() {
         ...resolved,
         htmlContent: effectiveHtml
       });
+
+      // ZVOP-2 revizijska sled izvoza/generiranja kliničnega izvida (PDF)
+      const u = req.session?.user;
+      await kronologijaService.logKronologija({
+        osebaId: u?.osebaId || u?.id || 0,
+        obratId: 1919,
+        opis: `ZVOP-2 ZIS izvid PDF: obravnavaId=${resolved.obravnavaId || 0}, gostId=${req.body?.gostId || 0}`,
+        force: true
+      }).catch(() => {});
 
       return res.json({
         ok: true,

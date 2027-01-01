@@ -176,6 +176,8 @@ begin
     begin
       Host := Trim(GetJsonStr(ReqBody, 'host', GBridgeConfig.PaytenDefaultHost));
       Port := GetJsonInt(ReqBody, 'port', GBridgeConfig.PaytenDefaultPort);
+      if (not SameText(Host, GBridgeConfig.PaytenDefaultHost)) and (not SameText(Host, '127.0.0.1')) then
+        raise Exception.Create('Varnostna zapora: nedovoljen POS gostitelj (dovoljen le nastavljeni DefaultHost ali 127.0.0.1).');
     end;
 
     TransType := LowerCase(Trim(GetJsonStr(ReqBody, 'transType', '1')));

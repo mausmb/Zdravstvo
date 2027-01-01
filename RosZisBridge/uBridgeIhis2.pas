@@ -558,9 +558,9 @@ begin
       '<?xml version="1.0" encoding="windows-1250"?>' +
       '<ONL>' +
         '<PodatkiKZZ>' +
-          '<StevilkaZZZS>' + EffZzzs + '</StevilkaZZZS>' +
-          '<Priimek>' + EffPriimek + '</Priimek>' +
-          '<Ime>' + EffIme + '</Ime>' +
+          '<StevilkaZZZS>' + StringReplace(StringReplace(StringReplace(EffZzzs, '&', '&amp;', [rfReplaceAll]), '<', '&lt;', [rfReplaceAll]), '>', '&gt;', [rfReplaceAll]) + '</StevilkaZZZS>' +
+          '<Priimek>' + StringReplace(StringReplace(StringReplace(EffPriimek, '&', '&amp;', [rfReplaceAll]), '<', '&lt;', [rfReplaceAll]), '>', '&gt;', [rfReplaceAll]) + '</Priimek>' +
+          '<Ime>' + StringReplace(StringReplace(StringReplace(EffIme, '&', '&amp;', [rfReplaceAll]), '<', '&lt;', [rfReplaceAll]), '>', '&gt;', [rfReplaceAll]) + '</Ime>' +
           '<DatumRojstva>1975-05-14</DatumRojstva>' +
           '<Spol>M</Spol>' +
           '<StatusOZZ>1</StatusOZZ>' +
