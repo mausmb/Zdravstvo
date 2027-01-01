@@ -7,7 +7,7 @@ git config --global credential.helper manager >nul 2>&1
 chcp 65001 >nul
 title ROS Web Zdravstvo - Git Commit in Push
 
-set "REPO_URL=https://github.com/mausmb/Zdravstvo.git"
+set "REPO_URL=https://github.com/ros-d-o-o/Zdravstvo.git"
 set "DEFAULT_BRANCH=main"
 set "NO_PAUSE=0"
 

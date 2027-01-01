@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { gostService } = require('@ros/skupni');
-const { queryRunner } = require('@ros/core');
+const { queryRunner, rosBridgeService } = require('@ros/core');
 const zisDiagService = require('../services/zisDiagService');
 const pdfReportService = require('../services/pdfReportService');
 
@@ -58,11 +58,8 @@ function createPrototipRoutes() {
     }
   });
 
-  // Kratkoživi HMAC žeton X-Ros-Bridge-Token za klice brskalnik -> http://127.0.0.1:17443
-  router.get('/api/bridge/token', (req, res) => {
-    const info = zisDiagService.issueBridgeToken(req.session?.user);
-    res.json({ ok: true, ...info });
-  });
+  // Skupne RosBridge rute (/api/bridge/token, /api/bridge/config) iz @ros/core
+  router.use('/api/bridge', rosBridgeService.createRosBridgeRoutes());
 
   // Preklop testne Oracle ZIS sheme ZDR1MATEJ <-> ZDR0MATEJ
   router.post('/api/db/switch-zdr', async (req, res) => {

@@ -1,7 +1,6 @@
 'use strict';
 
-const crypto = require('crypto');
-const { localConfig, dbManager, queryRunner } = require('@ros/core');
+const { localConfig, dbManager, queryRunner, rosBridgeService } = require('@ros/core');
 const { gostService } = require('@ros/skupni');
 
 function formatEuDate(val) {
@@ -9,40 +8,11 @@ function formatEuDate(val) {
 }
 
 function getBridgeSettings() {
-  const cfg = localConfig.loadConfig();
-  const b = cfg.bridge || {};
-  return {
-    url: String(b.url || 'http://127.0.0.1:17443').replace(/\/+$/, ''),
-    sharedSecret: String(b.sharedSecret || 'RosZisBridge_Dev_HMAC_Secret_2026!'),
-    tokenTtlSec: Number(b.tokenTtlSec || 900),
-    paytenSimPort: Number(b.paytenSimPort || 18250),
-    defaultCertPath: String(b.defaultCertPath || ''),
-    defaultCertPass: String(b.defaultCertPass || 'RosDevTest2026!')
-  };
+  return rosBridgeService.getBridgeSettings();
 }
 
 function issueBridgeToken(user = null) {
-  const settings = getBridgeSettings();
-  const nowSec = Math.floor(Date.now() / 1000);
-  const exp = nowSec + settings.tokenTtlSec;
-  const payloadObj = {
-    uid: Number(user?.osebaId || user?.operaterId || user?.id || 1),
-    usr: String(user?.username || user?.uporabniskoIme || 'zis_web'),
-    iat: nowSec,
-    exp
-  };
-  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
-  const sigHex = crypto
-    .createHmac('sha256', settings.sharedSecret)
-    .update(payloadB64)
-    .digest('hex');
-
-  return {
-    token: `${payloadB64}.${sigHex}`,
-    expiresAtUnix: exp,
-    bridgeUrl: settings.url,
-    paytenSimPort: settings.paytenSimPort
-  };
+  return rosBridgeService.issueBridgeToken(user);
 }
 
 async function testSumnikiOnPool(dbAlias) {

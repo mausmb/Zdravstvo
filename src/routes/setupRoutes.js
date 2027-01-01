@@ -78,7 +78,7 @@ router.post('/save', async (req, res) => {
       bridge: {
         ...(existing.bridge || {}),
         url: String(b.bridgeUrl || existing.bridge?.url || 'http://127.0.0.1:17443').trim(),
-        sharedSecret: String(b.bridgeSecret || existing.bridge?.sharedSecret || 'RosZisBridge_Dev_HMAC_Secret_2026!').trim(),
+        sharedSecret: String(b.bridgeSecret || existing.bridge?.sharedSecret || 'RosBridge_Dev_HMAC_Secret_2026!').trim(),
         paytenSimPort: Number(b.paytenSimPort || existing.bridge?.paytenSimPort || 18250)
       }
     });
